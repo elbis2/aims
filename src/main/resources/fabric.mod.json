@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "smartaim",
+	"version": "${version}",
+	"name": "SmartAim",
+	"description": "Context-aware combat aim assist: locks on only while a weapon is held, keeps your combo, pins targets into corners.",
+	"authors": [
+		"SmartAim"
+	],
+	"license": "CC0-1.0",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"com.smartaim.SmartAimClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.18.0",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
