@@ -37,6 +37,12 @@ public final class AimConfig {
 	/** Prefer targets stuck in cobwebs. */
 	public boolean webbedFirst = true;
 	public boolean aimInvisible = true;
+	/** Manual-only mode: the aim ONLY works on the player you locked with the lock key. */
+	public boolean manualOnly = false;
+	/** Max angle (degrees) between crosshair and a player for the lock key to grab him. */
+	public double lockAngle = 40.0;
+	/** Ticks a locked target may stay out of sight before the lock is released (20 ticks = 1 s). */
+	public int manualLostTicks = 60;
 	/** Comma separated. Item id endings that count as an aim weapon: sword,axe,mace,spear,stick ... */
 	public String weapons = "sword";
 	/** Comma separated player names that are never targeted. */
@@ -69,6 +75,9 @@ public final class AimConfig {
 				c.switchMargin = num(props, "switchMargin", c.switchMargin);
 				c.webbedFirst = bool(props, "webbedFirst", c.webbedFirst);
 				c.aimInvisible = bool(props, "aimInvisible", c.aimInvisible);
+				c.manualOnly = bool(props, "manualOnly", c.manualOnly);
+				c.lockAngle = num(props, "lockAngle", c.lockAngle);
+				c.manualLostTicks = (int) num(props, "manualLostTicks", c.manualLostTicks);
 				c.weapons = props.getProperty("weapons", c.weapons);
 				c.friends = props.getProperty("friends", c.friends);
 			} catch (IOException | RuntimeException ignored) {
@@ -95,6 +104,9 @@ public final class AimConfig {
 		props.setProperty("switchMargin", String.valueOf(switchMargin));
 		props.setProperty("webbedFirst", String.valueOf(webbedFirst));
 		props.setProperty("aimInvisible", String.valueOf(aimInvisible));
+		props.setProperty("manualOnly", String.valueOf(manualOnly));
+		props.setProperty("lockAngle", String.valueOf(lockAngle));
+		props.setProperty("manualLostTicks", String.valueOf(manualLostTicks));
 		props.setProperty("weapons", weapons);
 		props.setProperty("friends", friends);
 		try (OutputStream out = Files.newOutputStream(path())) {
