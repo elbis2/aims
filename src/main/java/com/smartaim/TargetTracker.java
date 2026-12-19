@@ -14,6 +14,9 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -25,6 +28,11 @@ public final class TargetTracker {
 	private static final double[] HEIGHT = {0.45, 0.68, 0.88};
 
 	private Player target;
+	/** Player you locked yourself (lock key). Beats all automatic target picking. */
+	private Player manual;
+	private int manualLost;
+	private ClientLevel lastLevel;
+	private String message;
 	private int lostTicks;
 	private int comboTicks;
 	private boolean active;
@@ -37,6 +45,104 @@ public final class TargetTracker {
 
 	public Player target() {
 		return target;
+	}
+
+	public Player manualTarget() {
+		return manual;
+	}
+
+	/** One-shot text for the action bar (lock lost, etc.), or null. */
+	public String pollMessage() {
+		String m = message;
+		message = null;
+		return m;
+	}
+
+	/** Lock key: grab the player closest to your crosshair, or release the current lock. */
+	public String toggleLock(Minecraft mc, AimConfig cfg) {
+		LocalPlayer me = mc.player;
+		ClientLevel level = mc.level;
+		if (me == null || level == null) return null;
+		if (manual != null) {
+			String name = manual.getName().getString();
+			manual = null;
+			manualLost = 0;
+			return "Lock released: " + name + (cfg.manualOnly ? "" : " (auto mode)");
+		}
+		Vec3 eye = me.getEyePosition();
+		Vec3 look = lookVector(me.getYRot(), me.getXRot());
+		double maxAngle = Math.toRadians(cfg.lockAngle);
+		Player best = null;
+		double bestScore = Double.MAX_VALUE;
+		for (Player p : level.players()) {
+			if (!valid(me, p, cfg)) continue;
+			AABB box = p.getBoundingBox();
+			double dist = distanceToBox(eye, box);
+			if (dist > cfg.range + 6.0) continue;
+			double angle = angleToBox(eye, look, box);
+			if (angle > maxAngle) continue;
+			double score = angle + dist * 0.002;
+			if (score < bestScore) {
+				bestScore = score;
+				best = p;
+			}
+		}
+		if (best == null) return "No player near the crosshair";
+		setManual(best);
+		return "LOCK: " + best.getName().getString();
+	}
+
+	/** Cycle key: jump to the next visible player (nearest first). */
+	public String cycle(Minecraft mc, AimConfig cfg) {
+		LocalPlayer me = mc.player;
+		ClientLevel level = mc.level;
+		if (me == null || level == null) return null;
+		final Vec3 eye = me.getEyePosition();
+		List<Player> list = new ArrayList<>();
+		for (Player p : level.players()) {
+			if (!valid(me, p, cfg)) continue;
+			AABB box = p.getBoundingBox();
+			if (distanceToBox(eye, box) > cfg.range + 2.0) continue;
+			if (!canSee(level, me, eye, box)) continue;
+			list.add(p);
+		}
+		if (list.isEmpty()) return "No target in sight";
+		list.sort(Comparator.comparingDouble(q -> distanceToBox(eye, q.getBoundingBox())));
+		Player current = manual != null ? manual : target;
+		int idx = list.indexOf(current);
+		Player next = list.get((idx + 1) % list.size());
+		setManual(next);
+		return "LOCK: " + next.getName().getString();
+	}
+
+	private void setManual(Player p) {
+		manual = p;
+		manualLost = 0;
+		target = p;
+		lostTicks = 0;
+		comboTicks = 0;
+		resetAim();
+	}
+
+	private void checkManual(ClientLevel level, LocalPlayer me, Vec3 eye, AimConfig cfg) {
+		String name = manual.getName().getString();
+		if (!valid(me, manual, cfg)) {
+			manual = null;
+			message = "Lock lost: " + name + " (gone / dead)";
+			return;
+		}
+		AABB box = manual.getBoundingBox();
+		if (distanceToBox(eye, box) > Math.max(cfg.range + 6.0, 12.0)) {
+			manual = null;
+			message = "Lock lost: " + name + " (too far)";
+			return;
+		}
+		if (canSee(level, me, eye, box)) {
+			manualLost = 0;
+		} else if (++manualLost > cfg.manualLostTicks) {
+			manual = null;
+			message = "Lock lost: " + name + " (out of sight)";
+		}
 	}
 
 	private void reset() {
@@ -64,13 +170,45 @@ public final class TargetTracker {
 
 	public void tick(Minecraft mc, AimConfig cfg) {
 		active = false;
-		if (!allowed(mc, cfg)) {
+		LocalPlayer me = mc.player;
+		ClientLevel level = mc.level;
+		if (level != lastLevel) { // new world / server: forget everything
+			lastLevel = level;
+			manual = null;
+			manualLost = 0;
+			reset();
+		}
+		if (me == null || level == null) {
+			manual = null;
 			reset();
 			return;
 		}
-		LocalPlayer me = mc.player;
-		ClientLevel level = mc.level;
 		Vec3 eye = me.getEyePosition();
+		if (manual != null) checkManual(level, me, eye, cfg);
+
+		if (!allowed(mc, cfg)) {
+			reset(); // the manual lock survives eating / placing webs / swapping items
+			return;
+		}
+
+		// ---- manual lock: you decide who gets the aim
+		if (manual != null) {
+			if (target != manual) {
+				target = manual;
+				lostTicks = 0;
+				comboTicks = 0;
+				resetAim();
+			}
+			active = true;
+			planAim(level, me, eye, target, cfg);
+			return;
+		}
+		if (cfg.manualOnly) {
+			reset();
+			return;
+		}
+
+		// ---- automatic target picking
 		Vec3 look = lookVector(me.getYRot(), me.getXRot());
 		double halfFov = Math.toRadians(cfg.fov / 2.0);
 
@@ -282,6 +420,15 @@ public final class TargetTracker {
 		double dy = Math.max(Math.max(b.minY - p.y, 0.0), p.y - b.maxY);
 		double dz = Math.max(Math.max(b.minZ - p.z, 0.0), p.z - b.maxZ);
 		return Math.sqrt(dx * dx + dy * dy + dz * dz);
+	}
+
+	/** Angle (radians) between the crosshair and the player, minus the angular size of his body. */
+	private static double angleToBox(Vec3 eye, Vec3 look, AABB box) {
+		Vec3 c = box.getCenter().subtract(eye);
+		double len = c.length();
+		if (len < 1.0E-4) return 0.0;
+		double angle = Math.acos(clamp(c.dot(look) / len, -1.0, 1.0));
+		return Math.max(0.0, angle - Math.atan2(0.45, len));
 	}
 
 	static Vec3 lookVector(float yawDeg, float pitchDeg) {
